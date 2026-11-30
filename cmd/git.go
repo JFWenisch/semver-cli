@@ -5,7 +5,6 @@ import (
 	"os"
 	"os/exec"
 
-	"strconv"
 	"strings"
 )
 
@@ -44,110 +43,87 @@ func GetLatestTag() string {
 	return (result)
 
 }
-func GetLatestTagFromBranch(branch string, releaseBranch bool) string {
+
+// GetLatestReleaseTag returns the latest tag without a pre-release suffix, or '0.0.0'.
+func GetLatestReleaseTag() string {
 	if getAmountOfTags() < 1 {
 		if IsVerbose() {
-			fmt.Println("Could not find any tags")
+			fmt.Println("No tags found. Using '0.0.0'")
 		}
 		return "0.0.0"
 	}
+	stdout, err := exec.Command("git", "describe", "--tags", "--abbrev=0", "--exclude", "*-*").Output()
+	if err != nil {
+		if IsVerbose() {
+			fmt.Println("No release tag found. Using '0.0.0'")
+		}
+		return "0.0.0"
+	}
+	return strings.TrimRight(string(stdout), "\r\n")
+}
+
+// GetLatestTagFromBranch returns the tag the next version is derived from.
+// Release branches: the latest release tag.
+// Other branches: the latest '<version>-<branch-slug>.<n>' tag reachable from HEAD,
+// falling back to the latest release tag.
+func GetLatestTagFromBranch(branch string, releaseBranch bool) string {
 	if releaseBranch {
 		if IsVerbose() {
-			fmt.Println("The supplied branch '" + branch + "' is set as release branch'")
+			fmt.Println("The supplied branch '" + branch + "' is set as release branch")
 		}
-		return GetLatestTag()
+		return GetLatestReleaseTag()
 	}
+	match := "*-" + branchSlug(branch) + ".*"
 	if IsVerbose() {
-		fmt.Println("Searching latest tag on '" + branch + "' using 'git describe --match *-%BRANCH%.* --tags --abrev=0'")
+		fmt.Println("Searching latest tag on '" + branch + "' using 'git describe --tags --abbrev=0 --match " + match + "'")
 	}
-	args := []string{"describe", "--match", "*-develop.*", "--abbrev=0", "--tags"}
-	gitCmd := exec.Command("git", args...)
-	stdout, err := gitCmd.CombinedOutput()
-
+	stdout, err := exec.Command("git", "describe", "--tags", "--abbrev=0", "--match", match).Output()
 	if err != nil {
-		fmt.Println("Exception getting tags on current branch")
-		fmt.Println(err)
-		var latestTag string = GetLatestTag()
-		//latestTag = latestTag[0:strings.Index(latestTag, "-")]
-		//latestTag = latestTag + "-" + branch + ".0"
-
-		return latestTag
+		if IsVerbose() {
+			fmt.Println("No tag found for branch '" + branch + "', using latest release tag")
+		}
+		return GetLatestReleaseTag()
 	}
-	result := strings.TrimRight(string(stdout), "\r\n")
-	return (result)
-
+	return strings.TrimRight(string(stdout), "\r\n")
 }
-func getCommitsSinceTag(tag string) []string {
-	gitCmd := exec.Command("git", "log", "--oneline")
+
+// getCommitMessagesSinceTag returns the full messages (subject + body) of all commits since tag.
+func getCommitMessagesSinceTag(tag string) []string {
+	args := []string{"log", "--format=%B%x00"}
 	if tag != "0.0.0" {
-		gitCmd = exec.Command("git", "log", tag+"..HEAD", "--oneline")
-
+		args = append(args, tag+"..HEAD")
 	}
-	stdout, err := gitCmd.Output()
-
+	stdout, err := exec.Command("git", args...).Output()
 	if err != nil {
-		fmt.Println(err.Error())
+		fmt.Fprintln(os.Stderr, "Could not read commits: "+err.Error())
 		os.Exit(-1)
 	}
-	result := strings.Split(strings.ReplaceAll(string(stdout), "\r\n", "\n"), "\n")
-
-	return (result)
-
+	return strings.Split(string(stdout), "\x00")
 }
+
+// DetectBumpTypeFromTag derives the bump type from the conventional commits since tag.
 func DetectBumpTypeFromTag(tag string) string {
-	commits := getCommitsSinceTag(tag)
-
-	var isMajor, isMinor, isPatch bool
-	for _, commit := range commits {
-		if strings.Contains(strings.ToLower(commit), "breaking change: ") {
-			isMajor = true
-		}
-		if strings.Contains(strings.ToLower(commit), "feat: ") {
-			isMinor = true
-		}
-		if strings.Contains(strings.ToLower(commit), "fix: ") {
-			isPatch = true
-		}
-
+	bumpType := DetermineBumpType(getCommitMessagesSinceTag(tag))
+	if bumpType == "" {
+		fmt.Fprintln(os.Stderr, "No releasable conventional commit (feat, fix, breaking change) found since '"+tag+"'")
+		os.Exit(-1)
 	}
-	if isMajor {
-		return "mayor"
+	if IsVerbose() {
+		fmt.Println("Detected bump type '" + bumpType + "'")
 	}
-	if isMinor {
-		return "minor"
-	}
-	if isPatch {
-		return "patch"
-	}
-
-	//fmt.Println("No angular style commit detected in last " + string(len(commits)) + " commits. Aborting")
-	os.Exit(-1)
-	return "unknown"
+	return bumpType
 }
+
 func getAmountOfTags() int {
 	if IsVerbose() {
-		fmt.Println("Checking if there are already tags by running 'git rev-list --tags --count'")
+		fmt.Println("Checking if there are already tags by running 'git tag --list'")
 	}
-	gitCmd := exec.Command("git", "rev-list", "--tags", "--count")
-	stdout, err := gitCmd.Output()
-
+	stdout, err := exec.Command("git", "tag", "--list").Output()
 	if err != nil {
-		fmt.Println(err.Error())
-		fmt.Fprintln(os.Stderr, "Could not list amount of tags")
+		fmt.Fprintln(os.Stderr, "Could not list tags: "+err.Error())
 		os.Exit(-1)
 	}
-
-	result := strings.TrimRight(string(stdout), "\r\n")
-	if IsVerbose() {
-		fmt.Println("Found " + result + " existing Tags")
-	}
-	tagAmout, err := strconv.Atoi(result)
-	if err != nil {
-		fmt.Fprintln(os.Stderr, "Cannot parse amount of tags")
-		os.Exit(-1)
-	}
-
-	return (tagAmout)
+	return len(strings.Fields(string(stdout)))
 }
 func CreateTag(version string) {
 	if IsVerbose() {

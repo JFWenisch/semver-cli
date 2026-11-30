@@ -1,18 +1,12 @@
 /*
 Copyright © 2022 Jean-Fabian Wenisch <hello@wenisch.tech>
-
-
 */
 package cmd
 
 import (
 	"fmt"
-	"os"
-	"regexp"
-
-	"strconv"
-
 	"github.com/spf13/cobra"
+	"os"
 )
 
 var Latest bool
@@ -41,7 +35,7 @@ func init() {
 	tagsCmd.AddCommand(tagsListCmd)
 
 	tagsBumpCmd.Flags().BoolVarP(&DryRun, "dry-run", "d", false, "Outputs the next determined version without creating it")
-	tagsBumpCmd.Flags().StringVarP(&releaseBranch, "release-branches", "r", "main", "Comma seperated list of release branches. When command is executed on a non-release branch, a pre-release version is created'")
+	tagsBumpCmd.Flags().StringVarP(&releaseBranch, "release-branches", "r", "main,master", "Comma seperated list of release branches. When command is executed on a non-release branch, a pre-release version is created'")
 	tagsBumpCmd.Flags().StringVarP(&BumpType, "type", "t", "", "Type of commit, e.g. 'major', 'minor', 'patch' or 'detect'")
 	tagsBumpCmd.Flags().StringVarP(&tagPrefix, "prefix", "p", "", "The prefix for tagging e.g. 'v'")
 	tagsBumpCmd.MarkFlagRequired("type")
@@ -92,11 +86,20 @@ var tagsBumpCmd = &cobra.Command{
 		}
 
 		var branch string = GetCurrentBranch()
-		var tag string = GetLatestTagFromBranch(branch, branch == releaseBranch)
+		var releaseBranchActive = isReleaseBranch(branch, releaseBranch)
+		var tag string = GetLatestTagFromBranch(branch, releaseBranchActive)
 		if IsVerbose() {
 			fmt.Println("The latest found tag is '" + tag + "'")
 		}
-		var nextTag = generateNextTag(branch, tag, BumpType)
+		var bumpType = BumpType
+		if bumpType == "detect" && releaseBranchActive {
+			bumpType = DetectBumpTypeFromTag(tag)
+		}
+		nextTag, err := generateNextTag(branch, tag, bumpType, tagPrefix, releaseBranch)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err.Error())
+			os.Exit(-1)
+		}
 
 		if DryRun {
 			fmt.Println(nextTag)
@@ -104,64 +107,4 @@ var tagsBumpCmd = &cobra.Command{
 			CreateTag(nextTag)
 		}
 	},
-}
-
-func generateNextTag(branch string, tag string, bumptype string) string {
-
-	if bumptype == "detect" {
-		bumptype = DetectBumpTypeFromTag(tag)
-	}
-
-	//First 3 numbers found are used as version
-	re := regexp.MustCompile("[0-9]+")
-	splittedTag := re.FindAllString(tag, -1)
-	majorVerion, minorVersion, patchVersion := splittedTag[0], splittedTag[1], splittedTag[2]
-
-	if branch == releaseBranch {
-
-		if bumptype == "major" {
-			currentVersion, err := strconv.Atoi(majorVerion)
-			if err != nil {
-				fmt.Fprintln(os.Stderr, "cannot parse "+bumptype+" of tag "+tag)
-				os.Exit(-1)
-			}
-			currentVersion++
-			majorVerion = strconv.Itoa(currentVersion)
-		}
-		if bumptype == "minor" {
-			currentVersion, err := strconv.Atoi(minorVersion)
-			if err != nil {
-				fmt.Fprintln(os.Stderr, "cannot parse "+bumptype+" of tag "+tag)
-				os.Exit(-1)
-			}
-			currentVersion++
-			minorVersion = strconv.Itoa(currentVersion)
-		}
-		if bumptype == "patch" {
-			currentVersion, err := strconv.Atoi(patchVersion)
-			if err != nil {
-				fmt.Fprintln(os.Stderr, "cannot parse "+bumptype+" of tag "+tag)
-				os.Exit(-1)
-			}
-			currentVersion++
-			patchVersion = strconv.Itoa(currentVersion)
-		}
-		return tagPrefix + majorVerion + "." + minorVersion + "." + patchVersion
-	} else {
-
-		if len(splittedTag) > 2 {
-
-			branchVersion, err := strconv.Atoi(splittedTag[3])
-			strconv.Itoa(branchVersion)
-			if err != nil {
-				fmt.Fprintln(os.Stderr, "cannot parse "+bumptype+" of tag "+tag)
-				os.Exit(-1)
-			}
-			branchVersion++
-			return tagPrefix + majorVerion + "." + minorVersion + "." + patchVersion + "-" + branch + "." + strconv.Itoa(branchVersion)
-		} else {
-			return tagPrefix + majorVerion + "." + minorVersion + "." + patchVersion + "-" + branch + "." + "1"
-
-		}
-	}
 }

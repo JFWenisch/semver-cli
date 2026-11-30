@@ -36,8 +36,22 @@ Flags:
   -h, --help                      help for bump
   -p, --prefix string             The prefix for tagging e.g. 'v'
   -r, --release-branches string   Comma seperated list of release branches. When command is executed on a non-release branch, a pre-release version is created' (default "main,master")
-  -t, --type string               Type of commit, e.g. 'major', 'minor' or 'patch'
+  -t, --type string               Bump type: 'major', 'minor', 'patch' or 'detect' (derive from conventional commits)
 ```
+### Conventional Commits (`--type detect`)
+With `--type detect` the bump is derived from all commits since the latest release tag, following [Conventional Commits 1.0.0](https://www.conventionalcommits.org):
+
+| Commit | Bump |
+|---|---|
+| `fix: ...`, `fix(scope): ...` | patch |
+| `feat: ...`, `feat(scope): ...` | minor |
+| `type!: ...` or a `BREAKING CHANGE:` / `BREAKING-CHANGE:` footer | major |
+
+The highest bump wins; minor resets patch to 0, major resets minor and patch. Other types (`chore`, `docs`, ...) don't trigger a release; if no releasable commit is found the command exits with an error.
+
+### Non-release branches
+On a branch that is not in `--release-branches`, the version of the latest release tag is kept and a pre-release suffix with the slugified branch name is added, e.g. `feature/test` with latest tag `1.0.0` gives `1.0.0-feature-test.1`, then `1.0.0-feature-test.2`, ...
+
 ## Build
 ```
 go get -d -v ./...

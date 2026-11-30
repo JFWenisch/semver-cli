@@ -14,6 +14,8 @@ var DryRun bool
 var releaseBranch string
 var BumpType string
 var tagPrefix string
+var Release bool
+var platform, apiURL, apiToken string
 
 // tagsCmd represents the tags command
 var tagsCmd = &cobra.Command{
@@ -38,6 +40,10 @@ func init() {
 	tagsBumpCmd.Flags().StringVarP(&releaseBranch, "release-branches", "r", "main,master", "Comma seperated list of release branches. When command is executed on a non-release branch, a pre-release version is created'")
 	tagsBumpCmd.Flags().StringVarP(&BumpType, "type", "t", "", "Type of commit, e.g. 'major', 'minor', 'patch' or 'detect'")
 	tagsBumpCmd.Flags().StringVarP(&tagPrefix, "prefix", "p", "", "The prefix for tagging e.g. 'v'")
+	tagsBumpCmd.Flags().BoolVar(&Release, "release", false, "Also creates a release (with changelog from conventional commits) on GitHub, Forgejo or GitLab")
+	tagsBumpCmd.Flags().StringVar(&platform, "platform", "", "Platform for --release: 'github', 'forgejo' or 'gitlab' (default: detected from CI environment)")
+	tagsBumpCmd.Flags().StringVar(&apiURL, "api-url", "", "API base URL for --release (default: detected from CI environment)")
+	tagsBumpCmd.Flags().StringVar(&apiToken, "token", "", "API token for --release (default: GITHUB_TOKEN / CI_JOB_TOKEN)")
 	tagsBumpCmd.MarkFlagRequired("type")
 	tagsCmd.AddCommand(tagsBumpCmd)
 	rootCmd.AddCommand(tagsCmd)
@@ -101,10 +107,35 @@ var tagsBumpCmd = &cobra.Command{
 			os.Exit(-1)
 		}
 
+		var changelog string
+		if Release {
+			changelog = BuildChangelog(getCommitMessagesSinceTag(tag))
+		}
+		var request *releaseRequest
+		if Release {
+			request, err = buildReleaseRequest(platform, apiURL, apiToken, nextTag, changelog, !releaseBranchActive)
+			if err != nil {
+				fmt.Fprintln(os.Stderr, err.Error())
+				os.Exit(-1)
+			}
+		}
+
 		if DryRun {
 			fmt.Println(nextTag)
-		} else {
-			CreateTag(nextTag)
+			if Release {
+				fmt.Println("\n" + changelog)
+			}
+			return
+		}
+		CreateTag(nextTag)
+		if request != nil {
+			if err := CreateRelease(request); err != nil {
+				fmt.Fprintln(os.Stderr, err.Error())
+				os.Exit(-1)
+			}
+			if IsVerbose() {
+				fmt.Println("Release " + nextTag + " created")
+			}
 		}
 	},
 }

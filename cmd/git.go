@@ -140,10 +140,10 @@ func CreateTag(version string) {
 	if IsVerbose() {
 		fmt.Println("Tag successfully created")
 		fmt.Println(string(stdout))
-		fmt.Println("Trying to push tag running 'git push --tags'")
+		fmt.Println("Trying to push tag running 'git push origin " + version + "'")
 	}
 
-	gitTagPushCmd := exec.Command("git", "push", "--tags")
+	gitTagPushCmd := exec.Command("git", "push", "origin", version)
 	gitTagPushCmdOut, gitTagPushCmdErr := gitTagPushCmd.CombinedOutput()
 	fmt.Println(string(gitTagPushCmdOut))
 	if gitTagPushCmdErr != nil {

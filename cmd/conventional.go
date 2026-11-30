@@ -98,3 +98,49 @@ func generateNextTag(branch, tag, bumptype, prefix, releaseBranches string) (str
 	}
 	return fmt.Sprintf("%s%d.%d.%d", prefix, major, minor, patch), nil
 }
+
+// BuildChangelog renders the conventional commits as a markdown changelog
+// grouped into breaking changes, features and fixes. Returns "" if nothing is releasable.
+func BuildChangelog(messages []string) string {
+	var breaking, features, fixes []string
+	for _, message := range messages {
+		message = strings.TrimSpace(strings.ReplaceAll(message, "\r\n", "\n"))
+		header := strings.SplitN(message, "\n", 2)[0]
+		match := conventionalHeader.FindStringSubmatch(header)
+		if match == nil {
+			continue
+		}
+		description := strings.TrimSpace(header[len(match[0])-1:])
+		if scope := strings.Trim(match[2], "()"); scope != "" {
+			description = "**" + scope + ":** " + description
+		}
+		line := "- " + description
+
+		if match[3] == "!" {
+			breaking = append(breaking, line)
+		}
+		for _, footer := range breakingFooter.FindAllStringIndex(message, -1) {
+			text := message[footer[0]:]
+			text = strings.SplitN(text, "\n", 2)[0]
+			text = strings.TrimSpace(text[strings.Index(text, ":")+1:])
+			breaking = append(breaking, "- "+text)
+		}
+		switch strings.ToLower(match[1]) {
+		case "feat":
+			features = append(features, line)
+		case "fix":
+			fixes = append(fixes, line)
+		}
+	}
+
+	var sections []string
+	for _, section := range []struct {
+		title string
+		lines []string
+	}{{"Breaking changes", breaking}, {"Features", features}, {"Fixes", fixes}} {
+		if len(section.lines) > 0 {
+			sections = append(sections, "### "+section.title+"\n\n"+strings.Join(section.lines, "\n"))
+		}
+	}
+	return strings.Join(sections, "\n\n")
+}
